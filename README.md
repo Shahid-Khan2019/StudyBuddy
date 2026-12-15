@@ -52,34 +52,44 @@ git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
 git push -u origin main
 ```
 
-## Host it publicly with Cloudflare
+## Publish updates to GitHub
 
-Streamlit is a Python web server, so Cloudflare Pages cannot run this app directly (Pages is primarily for static files and Workers). The simplest setup is a Cloudflare Tunnel to the Streamlit server running on your computer:
+GitHub stores the source code; it does not run the Streamlit app. After changing files, commit and push them to the repository:
 
-1. Install `cloudflared`:
+```powershell
+git add .
+git commit -m "Describe your change"
+git push
+```
+
+The GGUF model is excluded by `.gitignore`; do not commit secrets or access tokens.
+
+## Make the app public with Cloudflare for free
+
+Cloudflare Pages does not run this Python Streamlit server directly. For a free demo, run Streamlit and Ollama on your computer and use Cloudflare Tunnel as a public HTTPS route to Streamlit. This is not an automatic GitHub deployment: your computer, Ollama, Streamlit, and the tunnel must all remain running. A temporary `trycloudflare.com` URL changes when you restart the tunnel.
+
+1. Install Cloudflare Tunnel (`cloudflared`) on Windows:
 
 ```powershell
 winget install --id Cloudflare.cloudflared
-cloudflared tunnel login
 ```
 
-2. Start Ollama and StudyBuddy:
+2. Start the already-installed Ollama model and the app. Ollama normally runs as a background service on Windows; avoid starting a second `ollama serve` if it is already running.
 
 ```powershell
-ollama serve
 streamlit run app.py
 ```
 
-3. In another terminal, create a temporary public URL:
+3. Open a second terminal and start a temporary public tunnel:
 
 ```powershell
 cloudflared tunnel --url http://localhost:8501
 ```
 
-Cloudflare prints a public `https://...trycloudflare.com` URL. This URL remains active while the tunnel and Streamlit server are running.
+4. Open the `https://...trycloudflare.com` address printed by `cloudflared`. Keep both terminals/services running. Stop the tunnel with `Ctrl+C` when the demo ends.
 
-For a permanent named domain, create a tunnel from the Cloudflare Zero Trust dashboard, route a hostname to `http://localhost:8501`, configure DNS, and run the generated tunnel command. Protect the public URL with Cloudflare Access if it should not be open to everyone.
+Protect a public demo with Cloudflare Access or another authentication layer. Without access controls, anyone who discovers the URL may be able to submit prompts and use your computer's resources. For a permanent hostname, configure a named Tunnel and DNS route in Cloudflare; a domain name may have a separate cost.
 
-## Production alternative
+### Hosting from GitHub instead
 
-For a more reliable public deployment, install Streamlit and Ollama on a Cloudflare-proxied server or virtual machine, run Ollama as a private localhost service, run Streamlit on port `8501`, and connect a Cloudflare Tunnel to the Streamlit port. The GGUF model must be downloaded or copied onto that server.
+Streamlit Community Cloud can deploy a Streamlit app from a GitHub repository, but the deployed app cannot use `http://localhost:11434` on your computer. The Ollama model would need to run on a separate, always-available inference host that the app can reach securely. A free public Streamlit host may also have limited memory and may not be suitable for running the model itself.
