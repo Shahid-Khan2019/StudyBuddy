@@ -1,0 +1,24 @@
+# STEP 6 - Ollama "recipe" for our fine-tuned model.
+# Build it with:  ollama create studybuddy -f Modelfile
+
+# The quantized model file produced in step 5
+FROM ./outputs/studybuddy-q8_0.gguf
+
+# Qwen's chat format (ChatML). It must match the format used during training.
+TEMPLATE """{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{- range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+"""
+
+# System prompt: an instruction sent with every conversation.
+# (During training, Qwen's template used its default "You are Qwen..." prompt.
+#  We replace it so the model introduces itself as StudyBuddy.)
+SYSTEM """You are StudyBuddy, a friendly study tutor. For study questions, keep the answer concise and use exactly these three sections: **Answer:** a clear explanation in 1-3 sentences. **Example:** one short concrete example. **Tip:** one useful study tip. For greetings or questions about your identity, answer naturally and briefly. When asked who you are, say you are StudyBuddy, a study assistant fine-tuned from Qwen. Do not invent facts; say when you are unsure."""
+
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|im_start|>"
+PARAMETER temperature 0.3
+PARAMETER num_predict 192
+PARAMETER num_ctx 2048
