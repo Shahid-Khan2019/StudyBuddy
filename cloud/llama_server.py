@@ -61,6 +61,32 @@ def ensure_server_binary() -> Path:
     return server
 
 
+def available_cpus() -> int:
+    """CPU cores this container may really use.
+
+    os.cpu_count() returns the cores of the whole host machine (often 8-64), but a
+    Streamlit Cloud app is limited to about 2. Starting more threads than allowed
+    makes them fight over the cores and slows generation down a lot.
+    """
+    try:                                                   # cgroup v2
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            return max(1, round(int(quota) / int(period)))
+    except (OSError, ValueError):
+        pass
+    try:                                                   # cgroup v1
+        quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+        period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+        if quota > 0:
+            return max(1, round(quota / period))
+    except (OSError, ValueError):
+        pass
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:                                 # Windows
+        return os.cpu_count() or 2
+
+
 def _healthy(base: str) -> bool:
     try:
         return requests.get(f"{base}/health", timeout=2).status_code == 200
@@ -84,8 +110,9 @@ def start_server(model_path: str, ctx: int = 2048, threads: int | None = None) -
     server = ensure_server_binary()
     env = dict(os.environ)
     env["LD_LIBRARY_PATH"] = str(server.parent) + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    n = threads or available_cpus()
     cmd = [str(server), "-m", str(model_path), "--host", "127.0.0.1", "--port", str(PORT),
-           "-c", str(ctx), "--parallel", "1", "-t", str(threads or os.cpu_count() or 2)]
+           "-c", str(ctx), "--parallel", "1", "-t", str(n), "-tb", str(n)]
     log_path = CACHE / "llama-server.log"
     log = open(log_path, "ab")
     proc = subprocess.Popen(cmd, env=env, cwd=server.parent, stdout=log, stderr=subprocess.STDOUT)
@@ -94,9 +121,19 @@ def start_server(model_path: str, ctx: int = 2048, threads: int | None = None) -
         if proc.poll() is not None:
             raise RuntimeError("llama-server stopped while starting:\n" + _log_tail(log_path))
         if _healthy(base):
+            _warm_up(base)
             return base
         time.sleep(1)
     raise RuntimeError("llama-server did not become ready in time:\n" + _log_tail(log_path))
+
+
+def _warm_up(base: str) -> None:
+    """One tiny request so the model is in memory before the first real question."""
+    try:
+        requests.post(f"{base}/v1/chat/completions", timeout=120,
+                      json={"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1})
+    except requests.RequestException:
+        pass
 
 
 def stream_chat(base: str, messages: list[dict], temperature: float, max_tokens: int, model: str | None = None):
