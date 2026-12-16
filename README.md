@@ -43,7 +43,9 @@ Ollama (local API on localhost:11434)  ──►  Streamlit app (app.py)
 | `data/eval_questions.jsonl` | 200 held-out test questions (never trained on) |
 | `outputs/lora_adapter_1.5b/` | The trained LoRA adapter (about 70 MB) |
 | `outputs/studybuddy-q8_0.gguf` | Final model for Ollama. Not in Git (too large): it is hosted on Hugging Face |
-| `deploy/` | Files to host the app for free on Hugging Face Spaces |
+| `cloud/streamlit_app.py`, `cloud/requirements.txt`, `packages.txt` | Streamlit Community Cloud version (runs the model with llama-cpp-python) |
+| `start_public_demo.bat` | One-click public demo: starts the app and a Cloudflare Tunnel |
+| `deploy/` | Hugging Face upload script and Space setup (Space hosting now needs a paid PRO plan) |
 
 ## Run locally (Windows)
 
@@ -68,18 +70,37 @@ Optional settings: `OLLAMA_HOST` (default `http://localhost:11434`) and `OLLAMA_
 3. Run `notebooks/2_train_qwen_1.5B.ipynb` in Colab to get the LoRA adapter and `studybuddy-q8_0.gguf`.
 4. If the GGUF is lost but you have the adapter: `python scripts/rebuild_gguf.py` (runs on a CPU).
 
-## Free hosting (Hugging Face Spaces)
+## Free hosting on Streamlit Community Cloud
 
-GitHub stores the code but cannot run it. The app is hosted on a free **Hugging Face Space**:
-a Docker container runs Ollama and Streamlit together on free CPU hardware.
+Streamlit Cloud cannot run Ollama, so the cloud version (`cloud/streamlit_app.py`) runs the same `app.py`
+in **llamacpp mode**: it downloads the 4-bit model `studybuddy-q4_k_m.gguf` (about 1 GB) from
+[Hugging Face](https://huggingface.co/Shahid2019/studybuddy-qwen2.5-1.5b-gguf) and runs it with `llama-cpp-python`.
 
-```powershell
-pip install -U huggingface_hub
-hf auth login
-python deploy/publish_to_huggingface.py
-```
+1. Push this repository to GitHub.
+2. Go to https://share.streamlit.io → **Create app** → **Deploy a public app from GitHub**.
+3. Choose the repository and branch `main`, and set **Main file path** to `cloud/streamlit_app.py`.
+4. Click **Deploy**. The first build compiles llama-cpp-python (about 5–15 minutes), then the first visit downloads the model.
 
-This uploads the GGUF to a Hugging Face model repo and creates the Space. See `deploy/huggingface/`.
+The free plan has about 2.7 GB of memory and shared CPUs, so answers are slower than on a laptop.
+Apps go to sleep when nobody uses them for a while; the next visitor wakes them up.
+
+## Free public demo (Cloudflare Tunnel)
+
+GitHub stores the code but cannot run it. For a free public link, the app runs on this laptop and
+**Cloudflare Tunnel** gives it a public HTTPS address:
+
+1. Make sure Ollama is running.
+2. Double-click `start_public_demo.bat`. Two windows open: the app, and the tunnel.
+3. Copy the `https://....trycloudflare.com` link from the tunnel window and share it.
+
+The link works only while the laptop and both windows are running, and it changes each time.
+Anyone who has the link can use the app while it is running.
+
+The fine-tuned model itself is public on Hugging Face:
+https://huggingface.co/Shahid2019/studybuddy-qwen2.5-1.5b-gguf
+
+(`deploy/huggingface/` holds a Docker setup for a Hugging Face Space. Docker Spaces now need a paid PRO plan,
+so it is kept only for reference.)
 
 ## Key settings
 

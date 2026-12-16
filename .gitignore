@@ -4,9 +4,11 @@ __pycache__/
 .venv/
 venv/
 
-# Secrets
+# Secrets (never push tokens or passwords)
 .env
 .streamlit/secrets.toml
+*token*.txt
+.streamlit/*token*
 
 # Large / regenerable model files (the GGUF is hosted on Hugging Face instead)
 *.gguf

@@ -1,11 +1,20 @@
 import json
 import os
+import threading
 
 import requests
 import streamlit as st
 
+# Two ways to run the model:
+#   "ollama"   (default, local): the app talks to Ollama on this computer.
+#   "llamacpp" (Streamlit Cloud): the app loads the GGUF itself with llama-cpp-python,
+#              downloading it from the Hugging Face model repo. Set by cloud/streamlit_app.py.
+BACKEND = os.getenv("STUDYBUDDY_BACKEND", "ollama")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "studybuddy")
+HF_MODEL_REPO = os.getenv("HF_MODEL_REPO", "Shahid2019/studybuddy-qwen2.5-1.5b-gguf")
+HF_MODEL_FILE = os.getenv("HF_MODEL_FILE", "studybuddy-q4_k_m.gguf")
+DEFAULT_MODEL = HF_MODEL_FILE if BACKEND == "llamacpp" else os.getenv("OLLAMA_MODEL", "studybuddy")
+MAX_NEW_TOKENS = 192
 SYSTEM_PROMPT = """You are StudyBuddy, a friendly study tutor. For study questions, keep the answer concise and use exactly these three sections:
 **Answer:** a clear explanation in 1-3 sentences.
 **Example:** one short concrete example.
@@ -61,8 +70,22 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 
 
+@st.cache_resource(show_spinner="Loading the StudyBuddy model (the first visit can take a few minutes)...")
+def load_cloud_model():
+    """Download the GGUF from Hugging Face once and keep it in memory for all visitors."""
+    from huggingface_hub import hf_hub_download
+    from llama_cpp import Llama
+
+    path = hf_hub_download(HF_MODEL_REPO, HF_MODEL_FILE)
+    llm = Llama(model_path=path, n_ctx=2048, n_threads=os.cpu_count() or 2,
+                chat_format="chatml", verbose=False)
+    return llm, threading.Lock()   # one answer at a time: the model object is not thread-safe
+
+
 @st.cache_data(ttl=15, show_spinner=False)
 def get_models() -> tuple[list[str], bool]:
+    if BACKEND == "llamacpp":
+        return [HF_MODEL_FILE], True
     try:
         response = requests.get(f"{OLLAMA_HOST}/api/tags", timeout=2)
         response.raise_for_status()
@@ -71,6 +94,13 @@ def get_models() -> tuple[list[str], bool]:
     except (requests.RequestException, ValueError):
         return [DEFAULT_MODEL], False
 
+
+if BACKEND == "llamacpp":
+    try:
+        load_cloud_model()
+    except Exception as exc:  # show the reason instead of a blank page
+        st.error(f"The model could not be loaded: {exc}")
+        st.stop()
 
 models, ollama_online = get_models()
 if DEFAULT_MODEL not in models:
@@ -84,10 +114,16 @@ with st.sidebar:
     context_turns = st.slider("Remember recent turns", 1, 6, 3)
     st.divider()
     status_color = "#20b879" if ollama_online else "#ed7a72"
-    status_text = "Model service connected" if ollama_online else "Ollama not detected"
+    if BACKEND == "llamacpp":
+        status_text = "Model running in the cloud"
+    else:
+        status_text = "Model service connected" if ollama_online else "Ollama not detected"
     st.markdown(f'<div class="status-pill"><span class="status-dot" style="background:{status_color}"></span>{status_text}</div>', unsafe_allow_html=True)
     st.markdown(" ")
-    st.caption("Your questions are sent to the Ollama server configured for this app.")
+    if BACKEND == "llamacpp":
+        st.caption("Runs on free cloud CPUs, so answers can take up to a minute. The model is small and can make mistakes.")
+    else:
+        st.caption("Your questions are sent to the Ollama server configured for this app.")
     if st.button("Clear this chat", use_container_width=True):
         st.session_state.messages = []
         st.rerun()
@@ -132,41 +168,44 @@ if prompt:
         st.markdown(prompt)
 
     history = st.session_state.messages[-(context_turns * 2):]
-    payload = {
-        "model": model,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *history],
-        "stream": True,
-        "keep_alive": "30m",
-        "options": {
-            "temperature": temperature,
-            "num_predict": 192,
-            "num_ctx": 2048,
-        },
-    }
+    chat = [{"role": "system", "content": SYSTEM_PROMPT}, *history]
+
+    def stream_ollama():
+        payload = {
+            "model": model,
+            "messages": chat,
+            "stream": True,
+            "keep_alive": "30m",
+            "options": {"temperature": temperature, "num_predict": MAX_NEW_TOKENS, "num_ctx": 2048},
+        }
+        with requests.post(f"{OLLAMA_HOST}/api/chat", json=payload, stream=True, timeout=(3, 180)) as response:
+            response.raise_for_status()
+            for line in response.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                if "error" in chunk:
+                    raise RuntimeError(chunk["error"])
+                yield chunk.get("message", {}).get("content", "")
+
+    def stream_cloud():
+        llm, lock = load_cloud_model()
+        with lock:
+            for chunk in llm.create_chat_completion(messages=chat, temperature=temperature,
+                                                    max_tokens=MAX_NEW_TOKENS, stream=True):
+                yield chunk["choices"][0]["delta"].get("content", "") or ""
 
     with st.chat_message("assistant"):
         output = st.empty()
         answer = ""
         try:
-            with requests.post(
-                f"{OLLAMA_HOST}/api/chat",
-                json=payload,
-                stream=True,
-                timeout=(3, 180),
-            ) as response:
-                response.raise_for_status()
-                for line in response.iter_lines(decode_unicode=True):
-                    if not line:
-                        continue
-                    chunk = json.loads(line)
-                    if "error" in chunk:
-                        raise RuntimeError(chunk["error"])
-                    answer += chunk.get("message", {}).get("content", "")
-                    # Reducing UI refresh frequency prevents Streamlit rerender overhead while streaming.
-                    if len(answer) % 48 < 8:
-                        output.markdown(answer + "▌")
+            for piece in (stream_cloud() if BACKEND == "llamacpp" else stream_ollama()):
+                answer += piece
+                # Reducing UI refresh frequency prevents Streamlit rerender overhead while streaming.
+                if len(answer) % 48 < 8:
+                    output.markdown(answer + "▌")
             output.markdown(answer or "I couldn't produce an answer. Please try asking another way.")
-        except (requests.RequestException, json.JSONDecodeError, RuntimeError) as exc:
+        except Exception as exc:
             answer = f"**Could not generate a response.**\n\n{exc}"
             output.markdown(answer)
 
