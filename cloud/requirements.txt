@@ -1,6 +1,6 @@
 # Packages for the Streamlit Community Cloud version (cloud/streamlit_app.py).
-# llama-cpp-python is compiled on the cloud machine the first time (about 5-10 minutes).
+# The model runs with the precompiled llama.cpp server (downloaded by cloud/llama_server.py),
+# so nothing has to be compiled.
 streamlit>=1.40,<2
 requests>=2.32,<3
 huggingface_hub>=0.30
-llama-cpp-python>=0.3.16

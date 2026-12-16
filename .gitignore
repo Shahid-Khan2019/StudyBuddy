@@ -12,6 +12,7 @@ venv/
 
 # Large / regenerable model files (the GGUF is hosted on Hugging Face instead)
 *.gguf
+outputs/*.zip
 outputs/merged_model*/
 outputs/checkpoints/
 llama.cpp/

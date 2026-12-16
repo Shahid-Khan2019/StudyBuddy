@@ -43,7 +43,7 @@ Ollama (local API on localhost:11434)  ──►  Streamlit app (app.py)
 | `data/eval_questions.jsonl` | 200 held-out test questions (never trained on) |
 | `outputs/lora_adapter_1.5b/` | The trained LoRA adapter (about 70 MB) |
 | `outputs/studybuddy-q8_0.gguf` | Final model for Ollama. Not in Git (too large): it is hosted on Hugging Face |
-| `cloud/streamlit_app.py`, `cloud/requirements.txt`, `packages.txt` | Streamlit Community Cloud version (runs the model with llama-cpp-python) |
+| `cloud/streamlit_app.py`, `cloud/llama_server.py`, `cloud/requirements.txt`, `packages.txt` | Streamlit Community Cloud version (runs the model with the precompiled llama.cpp server) |
 | `start_public_demo.bat` | One-click public demo: starts the app and a Cloudflare Tunnel |
 | `deploy/` | Hugging Face upload script and Space setup (Space hosting now needs a paid PRO plan) |
 
@@ -74,12 +74,13 @@ Optional settings: `OLLAMA_HOST` (default `http://localhost:11434`) and `OLLAMA_
 
 Streamlit Cloud cannot run Ollama, so the cloud version (`cloud/streamlit_app.py`) runs the same `app.py`
 in **llamacpp mode**: it downloads the 4-bit model `studybuddy-q4_k_m.gguf` (about 1 GB) from
-[Hugging Face](https://huggingface.co/Shahid2019/studybuddy-qwen2.5-1.5b-gguf) and runs it with `llama-cpp-python`.
+[Hugging Face](https://huggingface.co/Shahid2019/studybuddy-qwen2.5-1.5b-gguf) and runs it with the official,
+precompiled **llama.cpp server** (`cloud/llama_server.py` downloads it, about 25 MB), so nothing has to be compiled.
 
 1. Push this repository to GitHub.
 2. Go to https://share.streamlit.io → **Create app** → **Deploy a public app from GitHub**.
 3. Choose the repository and branch `main`, and set **Main file path** to `cloud/streamlit_app.py`.
-4. Click **Deploy**. The first build compiles llama-cpp-python (about 5–15 minutes), then the first visit downloads the model.
+4. Click **Deploy**. The build takes a few minutes; the first visit then downloads the model and the llama.cpp server.
 
 The free plan has about 2.7 GB of memory and shared CPUs, so answers are slower than on a laptop.
 Apps go to sleep when nobody uses them for a while; the next visitor wakes them up.

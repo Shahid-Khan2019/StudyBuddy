@@ -1,20 +1,24 @@
 import json
 import os
-import threading
+import sys
+from pathlib import Path
 
 import requests
 import streamlit as st
 
 # Two ways to run the model:
 #   "ollama"   (default, local): the app talks to Ollama on this computer.
-#   "llamacpp" (Streamlit Cloud): the app loads the GGUF itself with llama-cpp-python,
-#              downloading it from the Hugging Face model repo. Set by cloud/streamlit_app.py.
+#   "llamacpp" (Streamlit Cloud): the app downloads the GGUF from the Hugging Face model repo
+#              and runs it with the precompiled llama.cpp server (cloud/llama_server.py).
+#              Set by cloud/streamlit_app.py.
 BACKEND = os.getenv("STUDYBUDDY_BACKEND", "ollama")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 HF_MODEL_REPO = os.getenv("HF_MODEL_REPO", "Shahid2019/studybuddy-qwen2.5-1.5b-gguf")
 HF_MODEL_FILE = os.getenv("HF_MODEL_FILE", "studybuddy-q4_k_m.gguf")
 DEFAULT_MODEL = HF_MODEL_FILE if BACKEND == "llamacpp" else os.getenv("OLLAMA_MODEL", "studybuddy")
 MAX_NEW_TOKENS = 192
+if BACKEND == "llamacpp":
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "cloud"))   # for llama_server.py
 SYSTEM_PROMPT = """You are StudyBuddy, a friendly study tutor. For study questions, keep the answer concise and use exactly these three sections:
 **Answer:** a clear explanation in 1-3 sentences.
 **Example:** one short concrete example.
@@ -70,16 +74,14 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 
 
-@st.cache_resource(show_spinner="Loading the StudyBuddy model (the first visit can take a few minutes)...")
-def load_cloud_model():
-    """Download the GGUF from Hugging Face once and keep it in memory for all visitors."""
+@st.cache_resource(show_spinner="Starting the StudyBuddy model (the first visit can take a few minutes)...")
+def load_cloud_model() -> str:
+    """Download the GGUF from Hugging Face once, start llama-server with it, return its URL."""
     from huggingface_hub import hf_hub_download
-    from llama_cpp import Llama
+    import llama_server
 
     path = hf_hub_download(HF_MODEL_REPO, HF_MODEL_FILE)
-    llm = Llama(model_path=path, n_ctx=2048, n_threads=os.cpu_count() or 2,
-                chat_format="chatml", verbose=False)
-    return llm, threading.Lock()   # one answer at a time: the model object is not thread-safe
+    return llama_server.start_server(path)
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -189,11 +191,8 @@ if prompt:
                 yield chunk.get("message", {}).get("content", "")
 
     def stream_cloud():
-        llm, lock = load_cloud_model()
-        with lock:
-            for chunk in llm.create_chat_completion(messages=chat, temperature=temperature,
-                                                    max_tokens=MAX_NEW_TOKENS, stream=True):
-                yield chunk["choices"][0]["delta"].get("content", "") or ""
+        import llama_server   # on sys.path after load_cloud_model()
+        yield from llama_server.stream_chat(load_cloud_model(), chat, temperature, MAX_NEW_TOKENS)
 
     with st.chat_message("assistant"):
         output = st.empty()
