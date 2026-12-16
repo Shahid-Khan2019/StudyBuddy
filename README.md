@@ -1,95 +1,107 @@
-# StudyBuddy
+# StudyBuddy: Fine-tuning Qwen2.5 and deploying it locally
 
-A friendly Streamlit frontend for the fine-tuned Qwen 2.5 StudyBuddy model running locally through Ollama.
+StudyBuddy is a study assistant made by **fine-tuning Qwen2.5-1.5B-Instruct with LoRA** and deploying it
+**locally with Ollama**, with a **Streamlit** chat interface. Every study answer has three parts:
 
-## Run locally
+```
+**Answer:**  a clear explanation in 1-3 sentences
+**Example:** one short concrete example
+**Tip:**     one useful study tip
+```
 
-1. Activate the Python environment and install frontend dependencies:
+## Pipeline
+
+```
+Open datasets (SciQ, GSM8K, ARC, MMLU)          scripts/collect_questions.py   -> data/seeds.jsonl
+        │  questions + known-correct answers
+        ▼
+Teacher model Qwen2.5-7B (Colab T4 GPU)         notebooks/1_build_dataset.ipynb -> data/train_5k.jsonl
+        │  writes StudyBuddy answers, quality check removes wrong ones
+        ▼
+LoRA fine-tuning of Qwen2.5-1.5B (Unsloth)      notebooks/2_train_qwen_1.5B.ipynb
+        │  accuracy measured before/after on 200 held-out questions (data/eval_questions.jsonl)
+        ▼
+Merge + quantize to GGUF Q8_0                   -> outputs/studybuddy-q8_0.gguf (1.6 GB)
+        ▼
+Ollama (local API on localhost:11434)  ──►  Streamlit app (app.py)
+```
+
+## Project structure
+
+| Path | What it is |
+|---|---|
+| `app.py` | Streamlit chat app (talks to Ollama) |
+| `Modelfile` | Ollama recipe: GGUF file, chat template, system prompt, settings |
+| `requirements.txt` | Python packages for the app |
+| `scripts/collect_questions.py` | Collects ~10,400 questions with correct answers from open datasets |
+| `scripts/rebuild_gguf.py` | Rebuilds the GGUF on a CPU from the saved LoRA adapter (no retraining) |
+| `notebooks/1_build_dataset.ipynb` | Colab: teacher model writes the training answers + quality check |
+| `notebooks/2_train_qwen_1.5B.ipynb` | Colab: LoRA training, evaluation, GGUF export |
+| `data/seed_topics.json` | 31 hand-written example topics |
+| `data/seeds.jsonl` | Collected questions + hand-written rows (input of notebook 1) |
+| `data/train_5k.jsonl` | Final training set: 4,937 chat rows |
+| `data/eval_questions.jsonl` | 200 held-out test questions (never trained on) |
+| `outputs/lora_adapter_1.5b/` | The trained LoRA adapter (about 70 MB) |
+| `outputs/studybuddy-q8_0.gguf` | Final model for Ollama. Not in Git (too large): it is hosted on Hugging Face |
+| `deploy/` | Files to host the app for free on Hugging Face Spaces |
+
+## Run locally (Windows)
+
+1. Install [Ollama](https://ollama.com/download) and Python 3.11+.
+2. Put `studybuddy-q8_0.gguf` in `outputs/`, either from the Colab notebook or downloaded from Hugging Face.
+3. In the project folder:
 
 ```powershell
 python -m pip install -r requirements.txt
-```
-
-2. Make sure Ollama is installed and the model exists:
-
-```powershell
 ollama create studybuddy -f Modelfile
-```
-
-If you change the model instructions or generation defaults in `Modelfile`, rerun the `ollama create` command to rebuild the Ollama model. Ollama normally runs in the background on Windows; if it is already running, do not start a second `ollama serve` process.
-
-Start the frontend in the project directory:
-
-```powershell
 streamlit run app.py
 ```
 
-Open the URL printed by Streamlit, usually `http://localhost:8501`.
+Open http://localhost:8501.
 
-The frontend keeps the model loaded for 30 minutes after a request, limits generations to keep answers snappy, and uses a short context window. The first request after a full Ollama restart can still take longer while the model loads into memory.
+Optional settings: `OLLAMA_HOST` (default `http://localhost:11434`) and `OLLAMA_MODEL` (default `studybuddy`).
 
-## Optional configuration
+## Reproduce the training
 
-Set environment variables before starting Streamlit:
+1. `python scripts/collect_questions.py` creates `data/seeds.jsonl` and `data/eval_questions.jsonl`.
+2. Run `notebooks/1_build_dataset.ipynb` in Google Colab (T4 GPU) to get `data/train_5k.jsonl`.
+3. Run `notebooks/2_train_qwen_1.5B.ipynb` in Colab to get the LoRA adapter and `studybuddy-q8_0.gguf`.
+4. If the GGUF is lost but you have the adapter: `python scripts/rebuild_gguf.py` (runs on a CPU).
 
-```powershell
-$env:OLLAMA_HOST = "http://localhost:11434"
-$env:OLLAMA_MODEL = "studybuddy"
-```
+## Free hosting (Hugging Face Spaces)
 
-To use a remote Ollama instance, set `OLLAMA_HOST` to its reachable URL. Keep Ollama authenticated when exposing it beyond `localhost`.
-
-## Publish the code on GitHub
-
-This repository contains the frontend source, training scripts, and generated data. Before publishing, remove private information and consider that the `.gitignore` excludes the GGUF model, merged model, and checkpoints.
+GitHub stores the code but cannot run it. The app is hosted on a free **Hugging Face Space**:
+a Docker container runs Ollama and Streamlit together on free CPU hardware.
 
 ```powershell
-git init
-git add .
-git commit -m "Add StudyBuddy Streamlit frontend"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
-git push -u origin main
+pip install -U huggingface_hub
+hf auth login
+python deploy/publish_to_huggingface.py
 ```
 
-## Publish updates to GitHub
+This uploads the GGUF to a Hugging Face model repo and creates the Space. See `deploy/huggingface/`.
 
-GitHub stores the source code; it does not run the Streamlit app. After changing files, commit and push them to the repository:
+## Key settings
 
-```powershell
-git add .
-git commit -m "Describe your change"
-git push
-```
+| Setting | Value |
+|---|---|
+| Base model | Qwen2.5-1.5B-Instruct |
+| Method | LoRA (r = 16, alpha = 32, all attention + MLP layers), Unsloth, train on responses only |
+| Data | 4,937 rows, 1 epoch, learning rate 2e-4, effective batch size 16 |
+| Export | GGUF Q8_0 (about 1.6 GB) |
+| Serving | Ollama with the ChatML template; same system prompt in training and in the app |
 
-The GGUF model is excluded by `.gitignore`; do not commit secrets or access tokens.
+## Limitations
 
-## Make the app public with Cloudflare for free
+- A 1.5B model is small: it can still make factual and arithmetic mistakes.
+- Answers on a CPU (laptop or free hosting) take several seconds.
+- For questions about specific course material, retrieval (RAG) over the course notes would work better than more fine-tuning.
 
-Cloudflare Pages does not run this Python Streamlit server directly. For a free demo, run Streamlit and Ollama on your computer and use Cloudflare Tunnel as a public HTTPS route to Streamlit. This is not an automatic GitHub deployment: your computer, Ollama, Streamlit, and the tunnel must all remain running. A temporary `trycloudflare.com` URL changes when you restart the tunnel.
+## Data credits
 
-1. Install Cloudflare Tunnel (`cloudflared`) on Windows:
-
-```powershell
-winget install --id Cloudflare.cloudflared
-```
-
-2. Start the already-installed Ollama model and the app. Ollama normally runs as a background service on Windows; avoid starting a second `ollama serve` if it is already running.
-
-```powershell
-streamlit run app.py
-```
-
-3. Open a second terminal and start a temporary public tunnel:
-
-```powershell
-cloudflared tunnel --url http://localhost:8501
-```
-
-4. Open the `https://...trycloudflare.com` address printed by `cloudflared`. Keep both terminals/services running. Stop the tunnel with `Ctrl+C` when the demo ends.
-
-Protect a public demo with Cloudflare Access or another authentication layer. Without access controls, anyone who discovers the URL may be able to submit prompts and use your computer's resources. For a permanent hostname, configure a named Tunnel and DNS route in Cloudflare; a domain name may have a separate cost.
-
-### Hosting from GitHub instead
-
-Streamlit Community Cloud can deploy a Streamlit app from a GitHub repository, but the deployed app cannot use `http://localhost:11434` on your computer. The Ollama model would need to run on a separate, always-available inference host that the app can reach securely. A free public Streamlit host may also have limited memory and may not be suitable for running the model itself.
+[SciQ](https://huggingface.co/datasets/allenai/sciq) (CC BY-NC 3.0),
+[GSM8K](https://huggingface.co/datasets/openai/gsm8k) (MIT),
+[ARC](https://huggingface.co/datasets/allenai/ai2_arc) (CC BY-SA 4.0),
+[MMLU](https://huggingface.co/datasets/cais/mmlu) (MIT).
+Because SciQ is non-commercial, this project is for educational use.
+Base model: [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct) (Apache 2.0).

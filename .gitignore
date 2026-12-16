@@ -1,9 +1,20 @@
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# Secrets
 .env
 .streamlit/secrets.toml
-outputs/merged_model/
-outputs/checkpoints/
+
+# Large / regenerable model files (the GGUF is hosted on Hugging Face instead)
 *.gguf
+outputs/merged_model*/
+outputs/checkpoints/
+llama.cpp/
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db

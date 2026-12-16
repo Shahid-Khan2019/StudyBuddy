@@ -1,0 +1,3 @@
+# Shell scripts must keep Linux line endings (they run inside the Hugging Face container)
+*.sh text eol=lf
+Dockerfile text eol=lf
